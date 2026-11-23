@@ -1,0 +1,29 @@
+module LossKernels
+
+fn contrastive_margin(ap: f32, an: f32, margin: f32) -> f32 {
+  let v = margin - ap + an
+  if v > 0.0 { v } else { 0.0 }
+}
+
+fn softmax_cross_entropy(logits: *f32, labels: *i32, batch: i32, classes: i32, out_loss: *f32) {
+  var b: i32 = 0
+  while b < batch {
+    var maxv: f32 = -3.4e38
+    var c: i32 = 0
+    while c < classes {
+      let v = logits[b*classes + c]
+      if v > maxv { maxv = v }
+      c = c + 1
+    }
+    var sum: f32 = 0.0
+    c = 0
+    while c < classes {
+      sum = sum + exp(logits[b*classes + c] - maxv)
+      c = c + 1
+    }
+    let logsum = log(sum) + maxv
+    let y = labels[b]
+    out_loss[b] = -(logits[b*classes + y] - logsum)
+    b = b + 1
+  }
+}

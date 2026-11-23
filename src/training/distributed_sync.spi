@@ -1,0 +1,14 @@
+module DistributedSync
+
+// NCCL-style ring allreduce description for embeddings/gradients.
+// Actual transport bindings are provided by the host runtime.
+
+fn ring_allreduce(buffer: *f32, n: i32, world: i32, rank: i32) {
+  // Step count equals world-1
+  var step: i32 = 0
+  while step < world-1 {
+    // send chunk, recv chunk, reduce
+    host_send_recv_reduce(buffer, n, world, rank, step)
+    step = step + 1
+  }
+}

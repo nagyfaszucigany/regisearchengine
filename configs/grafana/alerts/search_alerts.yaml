@@ -1,0 +1,41 @@
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: neural-search-alerts
+    folder: Neural Search Engine
+    interval: 1m
+    rules:
+      - uid: high_gateway_latency
+        title: High Gateway Latency
+        condition: A
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: gateway_latency_p95_ms > 1500
+              intervalMs: 1000
+              maxDataPoints: 43200
+        noDataState: NoData
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "Gateway p95 latency > 1500ms"
+      - uid: high_modal_errors
+        title: High Modal Error Rate
+        condition: A
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: modal_errors > 5
+              intervalMs: 1000
+              maxDataPoints: 43200
+        for: 2m
+        annotations:
+          summary: "Modal errors > 5 in 5m"
