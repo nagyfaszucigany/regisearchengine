@@ -1,63 +1,91 @@
-import std.crypto.sha2 (sha256)
-import std.encoding.hex (encode as hex_encode)
 import redis_resp3 (RedisClient, RedisValue)
-import std.random (rand_u32)
+import std.crypto.hash (Hash)
+import std.crypto.sha2 (Sha256)
+import std.rand (Random)
 
-type Dedup {
-  redis: RedisClient
+fn hex_nibble(value: Int) -> Int {
+  if value < 10 { 48 + value } else { 87 + value }
+}
+
+fn hex_encode(bytes: ref ByteArray) -> String {
+  let out = ByteArray.new
+  let size = bytes.size
+  let mut index = 0
+
+  while index < size {
+    let byte = bytes.get(index)
+
+    out.push(hex_nibble(byte >> 4))
+    out.push(hex_nibble(byte & 15))
+    index += 1
+  }
+
+  out.into_string
+}
+
+fn sha256_hex(input: String) -> String {
+  let hasher = Sha256.new
+
+  hasher.write(input.to_byte_array)
+  hex_encode(hasher.finish)
+}
+
+type pub Dedup {
+  let @redis: RedisClient
+  let @random: Random
 }
 
 impl Dedup {
-  fn new(redis_url: String) -> Dedup {
-    Dedup { redis: RedisClient.new(redis_url) }
+  fn pub static new(redis_url: String) -> Dedup {
+    Dedup(redis: RedisClient.new(redis_url), random: Random.new)
   }
 
-  fn hash_url(self, url: String) -> String {
-    hex_encode(sha256(url.bytes()))
+  fn pub hash_url(url: String) -> String {
+    sha256_hex(url)
   }
 
-  fn hash_content(self, content: String) -> String {
-    hex_encode(sha256(content.bytes()))
+  fn pub hash_content(content: String) -> String {
+    sha256_hex(content)
   }
 
-  fn seen_url(self, url_hash: String) -> Bool {
-    let v = self.redis.cmd(["BF.EXISTS", "frontier:visited_bloom", url_hash])
-    match v {
-      case RedisValue/Int:
-        v.as_int() == 1
-      case RedisValue/Bulk:
-        v.as_string() == "1"
-      case _:
-        false
+  fn mut bloom_exists(filter: String, hash: String) -> Bool {
+    match @redis.cmd(['BF.EXISTS', filter, hash]) {
+      case RedisValue.Int(number) -> number == 1
+      case RedisValue.Bulk(text) -> text == '1'
+      case _ -> false
     }
   }
 
-  fn seen_content(self, content_hash: String) -> Bool {
-    let v = self.redis.cmd(["BF.EXISTS", "frontier:content_bloom", content_hash])
-    match v {
-      case RedisValue/Int:
-        v.as_int() == 1
-      case RedisValue/Bulk:
-        v.as_string() == "1"
-      case _:
-        false
-    }
+  fn pub mut seen_url(url_hash: String) -> Bool {
+    bloom_exists('frontier:visited_bloom', url_hash)
   }
 
-  fn mark_crawled(self, url_hash: String, content_hash: String, persist_exact: Bool) {
-    let mut batch = Array[Array[String]].new()
-    batch.push(["BF.ADD", "frontier:visited_bloom", url_hash])
-    batch.push(["BF.ADD", "frontier:content_bloom", content_hash])
-    if persist_exact {
-      let r = rand_u32() % 100
-      if r == 0 {
-        batch.push(["SADD", "frontier:visited_exact", url_hash])
-      }
-    }
-    self.redis.pipeline(batch)
+  fn pub mut seen_content(content_hash: String) -> Bool {
+    bloom_exists('frontier:content_bloom', content_hash)
   }
 
-  fn mark_failed(self, url_hash: String) {
-    self.redis.cmd(["SADD", "frontier:failed", url_hash])
+  fn pub mut mark_crawled(
+    url_hash: String,
+    content_hash: String,
+    persist_exact: Bool,
+  ) {
+    let batch: Array[Array[String]] = []
+
+    batch.push(['BF.ADD', 'frontier:visited_bloom', url_hash])
+    batch.push(['BF.ADD', 'frontier:content_bloom', content_hash])
+
+    if persist_exact and (@random.int_between(0, 100) == 0) {
+      batch.push(['SADD', 'frontier:visited_exact', url_hash])
+    }
+
+    let _ = @redis.pipeline(batch)
+
+    nil
+  }
+
+  fn pub mut mark_failed(url_hash: String) {
+    let _ = @redis.cmd(['SADD', 'frontier:failed', url_hash])
+
+    nil
   }
 }
